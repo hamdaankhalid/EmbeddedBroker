@@ -1,0 +1,25 @@
+## .NET
+bin/
+obj/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+*.dll
+*.pdb
+
+## NuGet
+**/packages/*
+*.nupkg
+**/[Pp]ackages/build/
+
+## Visual Studio
+.vs/
+*.rsuser
+
+## Rider
+.idea/
+
+## OS
+.DS_Store
+Thumbs.db
