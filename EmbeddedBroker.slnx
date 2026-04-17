@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="EmbeddedBroker/EmbeddedBroker.csproj" />
+  <Project Path="EmbeddedBrokerSample/EmbeddedBrokerSample.csproj" />
+</Solution>
