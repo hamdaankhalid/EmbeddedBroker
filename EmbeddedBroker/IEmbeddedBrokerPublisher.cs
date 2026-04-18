@@ -2,6 +2,6 @@ namespace EmbeddedBroker;
 
 public interface IEmbeddedBrokerPublisher : IDisposable
 {
-  Task NotifyReaders();
+  Task NotifySubscribers();
   void WriteBatch(byte[] message);
 }

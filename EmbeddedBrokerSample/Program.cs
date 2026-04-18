@@ -139,7 +139,7 @@ namespace EmbeddedBrokerSample
                 if (messagesSinceLastNotify >= NOTIFY_MESSAGE_THRESHOLD || 
                     lastNotifyTime.ElapsedMilliseconds >= NOTIFY_TIME_THRESHOLD_MS)
                 {
-                    await publisher.NotifyReaders();
+                    await publisher.NotifySubscribers();
                     messagesSinceLastNotify = 0;
                     lastNotifyTime.Restart();
                 }
@@ -148,7 +148,7 @@ namespace EmbeddedBrokerSample
             // Final notification for any remaining messages
             if (messagesSinceLastNotify > 0)
             {
-                await publisher.NotifyReaders();
+                await publisher.NotifySubscribers();
             }
             
             sw.Stop();

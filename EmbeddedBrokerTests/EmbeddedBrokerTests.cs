@@ -70,7 +70,7 @@ public class EmbeddedBrokerTests : IDisposable
 
         var payload = Encoding.UTF8.GetBytes("hello");
         pub.WriteBatch(payload);
-        await pub.NotifyReaders();
+        await pub.NotifySubscribers();
 
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
         var received = await sub.ReceiveMessageAsync(cts.Token);
@@ -93,7 +93,7 @@ public class EmbeddedBrokerTests : IDisposable
 
         pub.WriteBatch(Encoding.UTF8.GetBytes("msg1"));
         pub.WriteBatch(Encoding.UTF8.GetBytes("msg2"));
-        await pub.NotifyReaders();
+        await pub.NotifySubscribers();
 
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
 
@@ -185,7 +185,7 @@ public class EmbeddedBrokerTests : IDisposable
         var sub = topic.CreateSubscriber();
 
         pub.WriteBatch(Encoding.UTF8.GetBytes("data"));
-        await pub.NotifyReaders();
+        await pub.NotifySubscribers();
 
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
         await sub.ReceiveMessageAsync(cts.Token);
@@ -211,7 +211,7 @@ public class EmbeddedBrokerTests : IDisposable
             {
                 pub.WriteBatch(Encoding.UTF8.GetBytes($"pub{i}-msg{j}"));
             }
-            await pub.NotifyReaders();
+            await pub.NotifySubscribers();
             pub.Dispose();
         });
 
@@ -249,7 +249,7 @@ public class EmbeddedBrokerTests : IDisposable
         // Publish exactly one message — no further publishes
         var pub = topic.CreatePublisher();
         pub.WriteBatch(Encoding.UTF8.GetBytes("only-message"));
-        await pub.NotifyReaders();
+        await pub.NotifySubscribers();
 
         var result = await receiveTask.WaitAsync(TimeSpan.FromSeconds(5));
         Assert.NotNull(result);
@@ -300,7 +300,33 @@ public class EmbeddedBrokerTests : IDisposable
 
         topic.Dispose();
 
-        await Assert.ThrowsAsync<ObjectDisposedException>(async () => await pub.NotifyReaders());
+        await Assert.ThrowsAsync<ObjectDisposedException>(async () => await pub.NotifySubscribers());
         pub.Dispose();
+    }
+
+    [Fact]
+    public async Task SpuriousNotify_SubscriberContinuesReceiving()
+    {
+        var topic = _broker.CreateTopic("spurious-notify", 100, 1024);
+        var pub = topic.CreatePublisher();
+        var sub = topic.CreateSubscriber();
+
+        // Notify with no data — subscriber should survive the spurious wakeup
+        await pub.NotifySubscribers();
+        await pub.NotifySubscribers();
+
+        // Now publish a real message
+        pub.WriteBatch(Encoding.UTF8.GetBytes("after-spurious"));
+        await pub.NotifySubscribers();
+
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var msg = await sub.ReceiveMessageAsync(cts.Token);
+
+        Assert.NotNull(msg);
+        Assert.Equal("after-spurious", Encoding.UTF8.GetString(msg));
+
+        pub.Dispose();
+        sub.Dispose();
+        topic.Dispose();
     }
 }

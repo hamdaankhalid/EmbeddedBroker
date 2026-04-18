@@ -20,11 +20,11 @@ public class EmbeddedBrokerPublisher : IDisposable, IEmbeddedBrokerPublisher
     _log.Enqueue(message);
   }
 
-  public async Task NotifyReaders()
+  public async Task NotifySubscribers()
   {
     ThrowIfDisposed();
     await _log.CommitAsync();
-    await _topic.NotifyAllReaders();
+    await _topic.NotifySubscribers();
   }
 
   public void Dispose()

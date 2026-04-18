@@ -102,7 +102,7 @@ public class EmbeddedBrokerTopic : IDisposable, IEmbeddedBrokerTopic
     }
   }
 
-  internal Task NotifyAllReaders()
+  internal Task NotifySubscribers()
   {
     TaskCompletionSource tcsToSignal;
     lock (_notificationLock)
