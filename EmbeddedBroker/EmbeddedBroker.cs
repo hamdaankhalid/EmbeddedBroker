@@ -7,7 +7,7 @@ public class EmbeddedBroker : IDisposable, IEmbeddedBroker
 {
   private readonly ConcurrentDictionary<string, EmbeddedBrokerTopic> _topics = new();
   private readonly string _dataPath;
-  private bool disposedValue;
+  private int disposedValue; // 0 = active, 1 = disposed
 
   public string DataPath => _dataPath;
 
@@ -20,9 +20,7 @@ public class EmbeddedBroker : IDisposable, IEmbeddedBroker
 
   public IEmbeddedBrokerTopic CreateTopic(string topicName, long thresholdMillis, int thresholdBytes)
   {
-    ObjectDisposedException.ThrowIf(disposedValue, this);
-
-    // Create a dedicated directory for this topic
+    ObjectDisposedException.ThrowIf(Volatile.Read(ref disposedValue) != 0, this);
     var topicDirectory = Path.Combine(_dataPath, topicName);
     Directory.CreateDirectory(topicDirectory);
     
@@ -45,7 +43,7 @@ public class EmbeddedBroker : IDisposable, IEmbeddedBroker
 
   public void RemoveTopic(string topicName)
   {
-    ObjectDisposedException.ThrowIf(disposedValue, this);
+    ObjectDisposedException.ThrowIf(Volatile.Read(ref disposedValue) != 0, this);
 
     if (_topics.TryRemove(topicName, out var topic))
     {
@@ -57,34 +55,23 @@ public class EmbeddedBroker : IDisposable, IEmbeddedBroker
 
   protected virtual void Dispose(bool disposing)
   {
-    if (!disposedValue)
-    {
-      if (disposing)
-      {
-        // TODO: dispose managed state (managed objects)
-        foreach (var topic in _topics.Values)
-        {
-          topic.Dispose();
-        }
-        _topics.Clear();
-      }
+    if (Interlocked.Exchange(ref disposedValue, 1) != 0)
+      return;
 
-      // TODO: free unmanaged resources (unmanaged objects) and override finalizer
-      // TODO: set large fields to null
-      disposedValue = true;
+    if (disposing)
+    {
+      // disposedValue is already 1, so no new CreateTopic/RemoveTopic can proceed.
+      // Drain and dispose all topics.
+      foreach (var topic in _topics.Values)
+      {
+        topic.Dispose();
+      }
+      _topics.Clear();
     }
   }
 
-  // // TODO: override finalizer only if 'Dispose(bool disposing)' has code to free unmanaged resources
-  // ~EmbeddedBroker()
-  // {
-  //     // Do not change this code. Put cleanup code in 'Dispose(bool disposing)' method
-  //     Dispose(disposing: false);
-  // }
-
   public void Dispose()
   {
-    // Do not change this code. Put cleanup code in 'Dispose(bool disposing)' method
     Dispose(disposing: true);
     GC.SuppressFinalize(this);
   }

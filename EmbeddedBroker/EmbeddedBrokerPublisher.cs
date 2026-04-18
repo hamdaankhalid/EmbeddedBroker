@@ -6,7 +6,7 @@ public class EmbeddedBrokerPublisher : IDisposable, IEmbeddedBrokerPublisher
 {
   private readonly FasterLog _log;
   private readonly EmbeddedBrokerTopic _topic;
-  private bool _disposed;
+  private int _disposeState; // 0 = active, 1 = disposed
 
   internal EmbeddedBrokerPublisher(EmbeddedBrokerTopic topic, FasterLog log)
   {
@@ -16,19 +16,25 @@ public class EmbeddedBrokerPublisher : IDisposable, IEmbeddedBrokerPublisher
 
   public void WriteBatch(byte[] message)
   {
-    ObjectDisposedException.ThrowIf(_disposed, this);
+    ThrowIfDisposed();
     _log.Enqueue(message);
   }
 
   public async Task NotifyReaders()
   {
-    ObjectDisposedException.ThrowIf(_disposed, this);
+    ThrowIfDisposed();
     await _log.CommitAsync();
     await _topic.NotifyAllReaders();
   }
 
   public void Dispose()
   {
-    _disposed = true;
+    Interlocked.Exchange(ref _disposeState, 1);
+  }
+
+  private void ThrowIfDisposed()
+  {
+    ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposeState) != 0, this);
+    ObjectDisposedException.ThrowIf(_topic.IsDisposed, this);
   }
 }

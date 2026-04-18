@@ -8,7 +8,8 @@ public class EmbeddedBrokerSubscriber : IDisposable, IEmbeddedBrokerSubscriber
   private readonly FasterLogScanIterator _iterator;
   private long _lastCheckpointedOffset;
   private readonly int _subscriberId;
-  private bool _disposed;
+  private readonly CancellationTokenSource _disposalCts = new();
+  private int _disposeState; // 0 = active, 1 = disposed
 
   internal EmbeddedBrokerSubscriber(EmbeddedBrokerTopic topic, FasterLogScanIterator iterator, int subscriberId)
   {
@@ -24,8 +25,15 @@ public class EmbeddedBrokerSubscriber : IDisposable, IEmbeddedBrokerSubscriber
     int length;
     long currentAddress;
 
+    // Link caller cancellation with our disposal token so either can unblock the wait.
+    using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(
+      cancellationToken, _disposalCts.Token);
+
     while (true)
     {
+      if (Volatile.Read(ref _disposeState) != 0 || _topic.IsDisposed)
+        return null;
+
       // Capture the notification task BEFORE checking for data.
       // This prevents lost wakeups: if a publisher notifies between
       // GetNext and the await, we already hold the pre-notify task
@@ -38,11 +46,22 @@ public class EmbeddedBrokerSubscriber : IDisposable, IEmbeddedBrokerSubscriber
         return result;
       }
 
-      if (_disposed || _topic.IsDisposed)
+      if (Volatile.Read(ref _disposeState) != 0 || _topic.IsDisposed)
         return null;
 
-      // Caller cancellation propagates as OperationCanceledException
-      await notificationTask.WaitAsync(cancellationToken);
+      try
+      {
+        // Caller cancellation propagates as OperationCanceledException.
+        // Subscriber/topic disposal wakes us via _disposalCts or the TCS signal,
+        // and we'll return null on the next loop iteration.
+        await notificationTask.WaitAsync(linkedCts.Token);
+      }
+      catch (OperationCanceledException) when (_disposalCts.IsCancellationRequested)
+      {
+        // Subscriber was disposed — return null (end-of-stream)
+        return null;
+      }
+      // If the caller's token was cancelled, the OCE propagates out naturally.
     }
   }
 
@@ -53,11 +72,14 @@ public class EmbeddedBrokerSubscriber : IDisposable, IEmbeddedBrokerSubscriber
 
   public void Dispose()
   {
-    if (!_disposed)
-    {
-      _disposed = true;
-      _iterator?.Dispose();
-      _topic.RemoveSubscriber(_subscriberId);
-    }
+    if (Interlocked.Exchange(ref _disposeState, 1) != 0)
+      return;
+
+    // Cancel any pending ReceiveMessageAsync calls
+    _disposalCts.Cancel();
+    _disposalCts.Dispose();
+
+    _iterator?.Dispose();
+    _topic.RemoveSubscriber(_subscriberId);
   }
 }

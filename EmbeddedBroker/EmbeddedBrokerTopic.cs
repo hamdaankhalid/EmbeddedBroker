@@ -15,9 +15,9 @@ public class EmbeddedBrokerTopic : IDisposable, IEmbeddedBrokerTopic
   private readonly object _notificationLock = new();
 
   private long _lastSafeCheckpointedOffset;
-  private bool disposedValue;
+  private int _disposeState; // 0 = active, 1 = disposed
 
-  internal bool IsDisposed => disposedValue;
+  internal bool IsDisposed => Volatile.Read(ref _disposeState) != 0;
 
   public EmbeddedBrokerTopic(string name, FasterLog topic)
   {
@@ -28,7 +28,7 @@ public class EmbeddedBrokerTopic : IDisposable, IEmbeddedBrokerTopic
 
   public IEmbeddedBrokerSubscriber CreateSubscriber()
   {
-    ObjectDisposedException.ThrowIf(disposedValue, this);
+    ThrowIfDisposed();
 
     var startAddress = _topic.TailAddress;
     var iterator = _topic.Scan(startAddress, long.MaxValue);
@@ -36,6 +36,14 @@ public class EmbeddedBrokerTopic : IDisposable, IEmbeddedBrokerTopic
     int subscriberId;
     lock (_subscriberLock)
     {
+      // Re-check after acquiring lock — Dispose may have run between
+      // the ThrowIfDisposed above and this point.
+      if (IsDisposed)
+      {
+        iterator.Dispose();
+        throw new ObjectDisposedException(GetType().FullName);
+      }
+
       subscriberId = _nextSubscriberId++;
       _subscriberCheckpoints[subscriberId] = startAddress;
     }
@@ -45,7 +53,7 @@ public class EmbeddedBrokerTopic : IDisposable, IEmbeddedBrokerTopic
 
   public IEmbeddedBrokerPublisher CreatePublisher()
   {
-    ObjectDisposedException.ThrowIf(disposedValue, this);
+    ThrowIfDisposed();
     return new EmbeddedBrokerPublisher(this, _topic);
   }
 
@@ -53,6 +61,8 @@ public class EmbeddedBrokerTopic : IDisposable, IEmbeddedBrokerTopic
   {
     lock (_subscriberLock)
     {
+      if (IsDisposed) return;
+
       if (_subscriberCheckpoints.ContainsKey(subscriberId))
       {
         _subscriberCheckpoints[subscriberId] = offset;
@@ -71,6 +81,8 @@ public class EmbeddedBrokerTopic : IDisposable, IEmbeddedBrokerTopic
     lock (_subscriberLock)
     {
       _subscriberCheckpoints.Remove(subscriberId);
+
+      if (IsDisposed) return;
 
       if (_subscriberCheckpoints.Count > 0)
       {
@@ -105,20 +117,25 @@ public class EmbeddedBrokerTopic : IDisposable, IEmbeddedBrokerTopic
 
   protected virtual void Dispose(bool disposing)
   {
-    if (!disposedValue)
+    if (Interlocked.Exchange(ref _disposeState, 1) != 0)
+      return;
+
+    if (disposing)
     {
-      disposedValue = true;
-
-      if (disposing)
+      // Wake all blocked subscribers so they can observe disposal and exit.
+      // Must happen before FasterLog disposal so subscribers see IsDisposed
+      // before any log access attempt.
+      TaskCompletionSource tcsToSignal;
+      lock (_notificationLock)
       {
-        // Wake all blocked subscribers so they can observe disposal and exit
-        TaskCompletionSource tcsToSignal;
-        lock (_notificationLock)
-        {
-          tcsToSignal = _notificationTcs;
-        }
-        tcsToSignal.TrySetResult();
+        tcsToSignal = _notificationTcs;
+      }
+      tcsToSignal.TrySetResult();
 
+      // Wait for any in-flight checkpoint/truncate operations to finish
+      // before disposing the underlying log.
+      lock (_subscriberLock)
+      {
         _topic.Dispose();
       }
     }
@@ -128,5 +145,10 @@ public class EmbeddedBrokerTopic : IDisposable, IEmbeddedBrokerTopic
   {
     Dispose(disposing: true);
     GC.SuppressFinalize(this);
+  }
+
+  private void ThrowIfDisposed()
+  {
+    ObjectDisposedException.ThrowIf(IsDisposed, this);
   }
 }

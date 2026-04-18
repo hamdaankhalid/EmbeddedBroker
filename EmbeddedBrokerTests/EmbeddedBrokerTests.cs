@@ -259,4 +259,48 @@ public class EmbeddedBrokerTests : IDisposable
         sub.Dispose();
         topic.Dispose();
     }
+
+    [Fact]
+    public async Task SubscriberDispose_UnblocksPendingReceive()
+    {
+        var topic = _broker.CreateTopic("sub-dispose-unblock", 100, 1024);
+        var sub = topic.CreateSubscriber();
+
+        var receiveTask = Task.Run(async () => await sub.ReceiveMessageAsync());
+
+        // Give subscriber time to start waiting
+        await Task.Delay(200);
+
+        // Disposing the subscriber itself should unblock the pending receive
+        sub.Dispose();
+
+        var result = await receiveTask.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Null(result);
+
+        topic.Dispose();
+    }
+
+    [Fact]
+    public void Publisher_WriteBatch_AfterTopicDispose_Throws()
+    {
+        var topic = _broker.CreateTopic("pub-topic-dispose", 100, 1024);
+        var pub = topic.CreatePublisher();
+
+        topic.Dispose();
+
+        Assert.Throws<ObjectDisposedException>(() => pub.WriteBatch(new byte[] { 1 }));
+        pub.Dispose();
+    }
+
+    [Fact]
+    public async Task Publisher_NotifyReaders_AfterTopicDispose_Throws()
+    {
+        var topic = _broker.CreateTopic("pub-notify-topic-dispose", 100, 1024);
+        var pub = topic.CreatePublisher();
+
+        topic.Dispose();
+
+        await Assert.ThrowsAsync<ObjectDisposedException>(async () => await pub.NotifyReaders());
+        pub.Dispose();
+    }
 }
