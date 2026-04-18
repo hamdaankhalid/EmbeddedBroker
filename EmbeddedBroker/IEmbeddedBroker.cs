@@ -1,9 +1,8 @@
 namespace EmbeddedBroker;
 
-public interface IEmbeddedBroker
+public interface IEmbeddedBroker : IDisposable
 {
   string DataPath { get; }
-  EmbeddedBrokerTopic CreateTopic(string topicName, long thresholdMillis, int thresholdBytes);
-  void Dispose();
-  EmbeddedBrokerTopic RemoveTopic(string topicName);
+  IEmbeddedBrokerTopic CreateTopic(string topicName, long thresholdMillis, int thresholdBytes);
+  void RemoveTopic(string topicName);
 }

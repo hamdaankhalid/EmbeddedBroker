@@ -20,28 +20,34 @@ public class EmbeddedBrokerSubscriber : IDisposable, IEmbeddedBrokerSubscriber
 
   public async Task<byte[]?> ReceiveMessageAsync(CancellationToken cancellationToken = default)
   {
-    // Try to get next entry from the log
     byte[] result;
     int length;
     long currentAddress;
 
-    while (!_iterator.GetNext(out result, out length, out currentAddress))
+    while (true)
     {
-      if (_disposed) return null;
+      // Capture the notification task BEFORE checking for data.
+      // This prevents lost wakeups: if a publisher notifies between
+      // GetNext and the await, we already hold the pre-notify task
+      // which will complete immediately.
+      var notificationTask = _topic.GetCurrentNotificationTask();
 
-      // Wait for explicit notification from publisher via NotifyReaders()
-      // Not relying on FasterLog's automatic commit notifications
-      await _topic.WaitForNotificationAsync(cancellationToken);
+      if (_iterator.GetNext(out result, out length, out currentAddress))
+      {
+        _lastCheckpointedOffset = _iterator.CurrentAddress;
+        return result;
+      }
+
+      if (_disposed || _topic.IsDisposed)
+        return null;
+
+      // Caller cancellation propagates as OperationCanceledException
+      await notificationTask.WaitAsync(cancellationToken);
     }
-
-    // Update our position
-    _lastCheckpointedOffset = _iterator.CurrentAddress;
-    return result;
   }
 
   public void Checkpoint()
   {
-    // checkpoint lets a subscriber remember that it has processed the log till this point
     _topic.CheckpointNotification(_subscriberId, _lastCheckpointedOffset);
   }
 

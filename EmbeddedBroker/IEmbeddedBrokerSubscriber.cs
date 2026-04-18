@@ -1,8 +1,7 @@
 namespace EmbeddedBroker;
 
-public interface IEmbeddedBrokerSubscriber
+public interface IEmbeddedBrokerSubscriber : IDisposable
 {
   void Checkpoint();
-  void Dispose();
   Task<byte[]?> ReceiveMessageAsync(CancellationToken cancellationToken = default);
 }

@@ -1,10 +1,9 @@
 namespace EmbeddedBroker;
 
-public interface IEmbeddedBrokerTopic
+public interface IEmbeddedBrokerTopic : IDisposable
 {
   string Name { get; init; }
 
-  EmbeddedBrokerPublisher CreatePublisher();
-  EmbeddedBrokerSubscriber CreateSubscriber();
-  void Dispose();
+  IEmbeddedBrokerPublisher CreatePublisher();
+  IEmbeddedBrokerSubscriber CreateSubscriber();
 }

@@ -11,12 +11,13 @@ public class EmbeddedBrokerTopic : IDisposable, IEmbeddedBrokerTopic
   private readonly Dictionary<int, long> _subscriberCheckpoints = new();
   private int _nextSubscriberId = 0;
 
-  // Notification mechanism - readers only wake when NotifyReaders() is called
-  private TaskCompletionSource _notificationTcs = new();
+  private TaskCompletionSource _notificationTcs = new(TaskCreationOptions.RunContinuationsAsynchronously);
   private readonly object _notificationLock = new();
 
   private long _lastSafeCheckpointedOffset;
   private bool disposedValue;
+
+  internal bool IsDisposed => disposedValue;
 
   public EmbeddedBrokerTopic(string name, FasterLog topic)
   {
@@ -25,10 +26,10 @@ public class EmbeddedBrokerTopic : IDisposable, IEmbeddedBrokerTopic
     _lastSafeCheckpointedOffset = topic.BeginAddress;
   }
 
-  public EmbeddedBrokerSubscriber CreateSubscriber()
+  public IEmbeddedBrokerSubscriber CreateSubscriber()
   {
-    // Each subscriber gets its own independent iterator starting from current tail
-    // This ensures we only read initialized pages and see new messages going forward
+    ObjectDisposedException.ThrowIf(disposedValue, this);
+
     var startAddress = _topic.TailAddress;
     var iterator = _topic.Scan(startAddress, long.MaxValue);
 
@@ -42,13 +43,12 @@ public class EmbeddedBrokerTopic : IDisposable, IEmbeddedBrokerTopic
     return new EmbeddedBrokerSubscriber(this, iterator, subscriberId);
   }
 
-  public EmbeddedBrokerPublisher CreatePublisher()
+  public IEmbeddedBrokerPublisher CreatePublisher()
   {
+    ObjectDisposedException.ThrowIf(disposedValue, this);
     return new EmbeddedBrokerPublisher(this, _topic);
   }
 
-  // Each time a subscriber checkpoints
-  // the topic can update the last safe checkpointed offset which is the minimum of all subscribers checkpointed offsets
   internal void CheckpointNotification(int subscriberId, long offset)
   {
     lock (_subscriberLock)
@@ -58,12 +58,9 @@ public class EmbeddedBrokerTopic : IDisposable, IEmbeddedBrokerTopic
         _subscriberCheckpoints[subscriberId] = offset;
       }
 
-      // Calculate the minimum checkpoint across all active subscribers
       if (_subscriberCheckpoints.Count > 0)
       {
         _lastSafeCheckpointedOffset = _subscriberCheckpoints.Values.Min();
-
-        // Truncate the log up to the safe offset to reclaim disk space
         _topic.TruncateUntil(_lastSafeCheckpointedOffset);
       }
     }
@@ -75,7 +72,6 @@ public class EmbeddedBrokerTopic : IDisposable, IEmbeddedBrokerTopic
     {
       _subscriberCheckpoints.Remove(subscriberId);
 
-      // Recalculate safe checkpoint after subscriber removal
       if (_subscriberCheckpoints.Count > 0)
       {
         _lastSafeCheckpointedOffset = _subscriberCheckpoints.Values.Min();
@@ -84,16 +80,14 @@ public class EmbeddedBrokerTopic : IDisposable, IEmbeddedBrokerTopic
     }
   }
 
-  internal async Task WaitForNotificationAsync(CancellationToken cancellationToken)
+  // Returns the current notification task so callers can capture it
+  // BEFORE checking for data, preventing lost wakeups.
+  internal Task GetCurrentNotificationTask()
   {
-    Task waitTask;
     lock (_notificationLock)
     {
-      waitTask = _notificationTcs.Task;
+      return _notificationTcs.Task;
     }
-
-    // Wait for the notification with cancellation support
-    await waitTask.WaitAsync(cancellationToken);
   }
 
   internal Task NotifyAllReaders()
@@ -102,11 +96,9 @@ public class EmbeddedBrokerTopic : IDisposable, IEmbeddedBrokerTopic
     lock (_notificationLock)
     {
       tcsToSignal = _notificationTcs;
-      // Create a new TCS for the next notification cycle
-      _notificationTcs = new TaskCompletionSource();
+      _notificationTcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
     }
 
-    // Wake up all waiting readers
     tcsToSignal.TrySetResult();
     return Task.CompletedTask;
   }
@@ -115,28 +107,25 @@ public class EmbeddedBrokerTopic : IDisposable, IEmbeddedBrokerTopic
   {
     if (!disposedValue)
     {
+      disposedValue = true;
+
       if (disposing)
       {
-        // Dispose managed state (managed objects)
+        // Wake all blocked subscribers so they can observe disposal and exit
+        TaskCompletionSource tcsToSignal;
+        lock (_notificationLock)
+        {
+          tcsToSignal = _notificationTcs;
+        }
+        tcsToSignal.TrySetResult();
+
         _topic.Dispose();
       }
-
-      // TODO: free unmanaged resources (unmanaged objects) and override finalizer
-      // TODO: set large fields to null
-      disposedValue = true;
     }
   }
 
-  // // TODO: override finalizer only if 'Dispose(bool disposing)' has code to free unmanaged resources
-  // ~EmbeddedBrokerTopic()
-  // {
-  //     // Do not change this code. Put cleanup code in 'Dispose(bool disposing)' method
-  //     Dispose(disposing: false);
-  // }
-
   public void Dispose()
   {
-    // Do not change this code. Put cleanup code in 'Dispose(bool disposing)' method
     Dispose(disposing: true);
     GC.SuppressFinalize(this);
   }

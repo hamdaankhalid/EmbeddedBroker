@@ -2,10 +2,11 @@ using FASTER.core;
 
 namespace EmbeddedBroker;
 
-public class EmbeddedBrokerPublisher : IEmbeddedBrokerPublisher
+public class EmbeddedBrokerPublisher : IDisposable, IEmbeddedBrokerPublisher
 {
   private readonly FasterLog _log;
   private readonly EmbeddedBrokerTopic _topic;
+  private bool _disposed;
 
   internal EmbeddedBrokerPublisher(EmbeddedBrokerTopic topic, FasterLog log)
   {
@@ -15,16 +16,19 @@ public class EmbeddedBrokerPublisher : IEmbeddedBrokerPublisher
 
   public void WriteBatch(byte[] message)
   {
-    // Enqueue the message to the FasterLog
+    ObjectDisposedException.ThrowIf(_disposed, this);
     _log.Enqueue(message);
   }
 
   public async Task NotifyReaders()
   {
-    // Commit all pending writes - this makes them visible to all readers
+    ObjectDisposedException.ThrowIf(_disposed, this);
     await _log.CommitAsync();
-
-    // Explicitly wake up all waiting readers
     await _topic.NotifyAllReaders();
+  }
+
+  public void Dispose()
+  {
+    _disposed = true;
   }
 }

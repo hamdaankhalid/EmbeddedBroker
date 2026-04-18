@@ -18,8 +18,10 @@ public class EmbeddedBroker : IDisposable, IEmbeddedBroker
     Directory.CreateDirectory(_dataPath);
   }
 
-  public EmbeddedBrokerTopic CreateTopic(string topicName, long thresholdMillis, int thresholdBytes)
+  public IEmbeddedBrokerTopic CreateTopic(string topicName, long thresholdMillis, int thresholdBytes)
   {
+    ObjectDisposedException.ThrowIf(disposedValue, this);
+
     // Create a dedicated directory for this topic
     var topicDirectory = Path.Combine(_dataPath, topicName);
     Directory.CreateDirectory(topicDirectory);
@@ -41,12 +43,14 @@ public class EmbeddedBroker : IDisposable, IEmbeddedBroker
     return topic;
   }
 
-  public EmbeddedBrokerTopic RemoveTopic(string topicName)
+  public void RemoveTopic(string topicName)
   {
+    ObjectDisposedException.ThrowIf(disposedValue, this);
+
     if (_topics.TryRemove(topicName, out var topic))
     {
       topic.Dispose();
-      return topic;
+      return;
     }
     throw new InvalidOperationException($"Topic with name {topicName} does not exist");
   }

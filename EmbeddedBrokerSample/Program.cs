@@ -39,7 +39,8 @@ namespace EmbeddedBrokerSample
             
             // Track statistics
             var topicStats = new ConcurrentDictionary<string, TopicStats>();
-            var allTasks = new List<Task>();
+            var publisherTasks = new List<Task>();
+            var subscriberTasks = new List<Task>();
             
             // Start statistics reporter
             var statsTask = Task.Run(async () =>
@@ -50,7 +51,6 @@ namespace EmbeddedBrokerSample
                     PrintStatistics(topicStats);
                 }
             });
-            allTasks.Add(statsTask);
             
             // Create and start all topics
             for (int topicIndex = 0; topicIndex < NUM_TOPICS; topicIndex++)
@@ -76,7 +76,7 @@ namespace EmbeddedBrokerSample
                     stats,
                     cancellationSource.Token
                 );
-                allTasks.Add(publisherTask);
+                publisherTasks.Add(publisherTask);
                 
                 // Create subscriber tasks
                 for (int subIndex = 0; subIndex < numSubscribers; subIndex++)
@@ -88,7 +88,7 @@ namespace EmbeddedBrokerSample
                         stats,
                         cancellationSource.Token
                     );
-                    allTasks.Add(subscriberTask);
+                    subscriberTasks.Add(subscriberTask);
                 }
                 
                 Console.WriteLine($"Started {topicName} with 1 publisher and {numSubscribers} subscriber(s)");
@@ -97,7 +97,6 @@ namespace EmbeddedBrokerSample
             Console.WriteLine("\nAll topics started. Press Ctrl+C to stop...\n");
             
             // Wait for all publisher tasks to complete (subscribers run until cancellation)
-            var publisherTasks = allTasks.Where((t, i) => i > 0 && (i - 1) % (MAX_SUBSCRIBERS_PER_TOPIC + 1) == 0).ToList();
             await Task.WhenAll(publisherTasks);
             
             // Give subscribers a moment to catch up
@@ -114,7 +113,7 @@ namespace EmbeddedBrokerSample
         }
         
         private static async Task CreatePublisherTask(
-            EmbeddedBrokerTopic topic,
+            IEmbeddedBrokerTopic topic,
             string topicName,
             TopicStats stats,
             CancellationToken cancellationToken)
@@ -157,7 +156,7 @@ namespace EmbeddedBrokerSample
         }
         
         private static async Task CreateSubscriberTask(
-            EmbeddedBrokerTopic topic,
+            IEmbeddedBrokerTopic topic,
             string topicName,
             int subscriberIndex,
             TopicStats stats,
