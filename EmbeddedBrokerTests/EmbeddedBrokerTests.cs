@@ -329,4 +329,97 @@ public class EmbeddedBrokerTests : IDisposable
         sub.Dispose();
         topic.Dispose();
     }
+
+    [Fact]
+    public async Task Complete_SubscriberDrainsAndGetsNull()
+    {
+        var topic = _broker.CreateTopic("complete-drain", 100, 1024);
+        var pub = topic.CreatePublisher();
+        var sub = topic.CreateSubscriber();
+
+        pub.WriteBatch(Encoding.UTF8.GetBytes("msg1"));
+        pub.WriteBatch(Encoding.UTF8.GetBytes("msg2"));
+        await pub.NotifySubscribers();
+
+        // Complete the topic — no more writes
+        await topic.Complete();
+
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+
+        // Subscriber should drain both messages
+        var m1 = await sub.ReceiveMessageAsync(cts.Token);
+        var m2 = await sub.ReceiveMessageAsync(cts.Token);
+        Assert.Equal("msg1", Encoding.UTF8.GetString(m1!));
+        Assert.Equal("msg2", Encoding.UTF8.GetString(m2!));
+
+        // Then get null (end-of-stream)
+        var m3 = await sub.ReceiveMessageAsync(cts.Token);
+        Assert.Null(m3);
+
+        pub.Dispose();
+        sub.Dispose();
+        topic.Dispose();
+    }
+
+    [Fact]
+    public async Task Complete_WriteBatchAfterComplete_Throws()
+    {
+        var topic = _broker.CreateTopic("complete-no-write", 100, 1024);
+        var pub = topic.CreatePublisher();
+
+        await topic.Complete();
+
+        Assert.Throws<InvalidOperationException>(() => pub.WriteBatch(new byte[] { 1 }));
+
+        pub.Dispose();
+        topic.Dispose();
+    }
+
+    [Fact]
+    public async Task Complete_UnblocksWaitingSubscriber()
+    {
+        var topic = _broker.CreateTopic("complete-unblock", 100, 1024);
+        var sub = topic.CreateSubscriber();
+
+        // Subscriber starts waiting with no data
+        var receiveTask = Task.Run(async () => await sub.ReceiveMessageAsync());
+
+        await Task.Delay(200);
+
+        // Complete with no messages — subscriber should return null
+        await topic.Complete();
+
+        var result = await receiveTask.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Null(result);
+
+        sub.Dispose();
+        topic.Dispose();
+    }
+
+    [Fact]
+    public async Task Complete_MultipleSubscribers_AllDrainAndComplete()
+    {
+        var topic = _broker.CreateTopic("complete-multi", 100, 1024);
+        var pub = topic.CreatePublisher();
+        var sub1 = topic.CreateSubscriber();
+        var sub2 = topic.CreateSubscriber();
+
+        pub.WriteBatch(Encoding.UTF8.GetBytes("shared"));
+        await pub.NotifySubscribers();
+        await topic.Complete();
+
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+
+        // Both subscribers get the message, then null
+        Assert.Equal("shared", Encoding.UTF8.GetString((await sub1.ReceiveMessageAsync(cts.Token))!));
+        Assert.Null(await sub1.ReceiveMessageAsync(cts.Token));
+
+        Assert.Equal("shared", Encoding.UTF8.GetString((await sub2.ReceiveMessageAsync(cts.Token))!));
+        Assert.Null(await sub2.ReceiveMessageAsync(cts.Token));
+
+        pub.Dispose();
+        sub1.Dispose();
+        sub2.Dispose();
+        topic.Dispose();
+    }
 }

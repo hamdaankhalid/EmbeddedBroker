@@ -17,6 +17,8 @@ public class EmbeddedBrokerPublisher : IDisposable, IEmbeddedBrokerPublisher
   public void WriteBatch(byte[] message)
   {
     ThrowIfDisposed();
+    if (_topic.IsCompleted)
+      throw new InvalidOperationException("Cannot write to a completed topic.");
     _log.Enqueue(message);
   }
 

@@ -16,8 +16,10 @@ public class EmbeddedBrokerTopic : IDisposable, IEmbeddedBrokerTopic
 
   private long _lastSafeCheckpointedOffset;
   private int _disposeState; // 0 = active, 1 = disposed
+  private int _completedState; // 0 = active, 1 = completed
 
   internal bool IsDisposed => Volatile.Read(ref _disposeState) != 0;
+  public bool IsCompleted => Volatile.Read(ref _completedState) != 0;
 
   public EmbeddedBrokerTopic(string name, FasterLog topic)
   {
@@ -113,6 +115,24 @@ public class EmbeddedBrokerTopic : IDisposable, IEmbeddedBrokerTopic
 
     tcsToSignal.TrySetResult();
     return Task.CompletedTask;
+  }
+
+  public async Task Complete()
+  {
+    ThrowIfDisposed();
+    if (Interlocked.Exchange(ref _completedState, 1) != 0)
+      return;
+
+    // Commit any pending writes so subscribers can drain them
+    await _topic.CommitAsync();
+
+    // Wake all subscribers so they can drain remaining data and observe completion
+    TaskCompletionSource tcsToSignal;
+    lock (_notificationLock)
+    {
+      tcsToSignal = _notificationTcs;
+    }
+    tcsToSignal.TrySetResult();
   }
 
   protected virtual void Dispose(bool disposing)

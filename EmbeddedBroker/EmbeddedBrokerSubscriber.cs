@@ -46,6 +46,11 @@ public class EmbeddedBrokerSubscriber : IDisposable, IEmbeddedBrokerSubscriber
         return result;
       }
 
+      // No more data available. If the topic is completed, all messages
+      // have been drained — signal end-of-stream.
+      if (_topic.IsCompleted)
+        return null;
+
       if (Volatile.Read(ref _disposeState) != 0 || _topic.IsDisposed)
         return null;
 
